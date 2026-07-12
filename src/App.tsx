@@ -50,7 +50,8 @@ import {
   X,
   BookOpen,
   Home,
-  Mail
+  User2,
+  Star
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { auth, db, googleProvider } from './lib/firebase';
@@ -231,12 +232,12 @@ const TUTORIALS: Tutorial[] = [
   {
     id: 'intro',
     title: 'Neural Onboarding',
-    description: 'Master the basics of MentorMind communication.',
+    description: 'Master the basics of MentorMind.co communication.',
     icon: <MessageSquare className="w-5 h-5" />,
     steps: [
       {
         title: 'Meet your Mentor',
-        description: 'MentorMind is your personal guide. Start by sending a simple greeting in the chat to establish a neural link.',
+        description: 'MentorMind.co is your personal guide. Start by sending a simple greeting in the chat to establish a neural link.',
         tab: 'chat',
         videoUrl: 'https://cdn.pixabay.com/video/2019/12/31/30810-383790108_tiny.mp4'
       },
@@ -2583,18 +2584,24 @@ function AcademicTaskManager({ user }: { user: FirebaseUser | null }) {
                   exit={{ opacity: 0, scale: 0.8 }}
                   className="glass-panel p-4 rounded-2xl flex items-center gap-4 bg-emerald-500/5 border-emerald-500/10"
                 >
-                  <button 
-                    onClick={() => toggleTask(task.id, task.completed)}
-                    className="w-6 h-6 rounded-lg bg-emerald-500 text-white flex items-center justify-center"
-                  >
-                    <motion.div
-                      initial={{ scale: 0, rotate: -45 }}
-                      animate={{ scale: 1, rotate: 0 }}
-                      transition={{ type: 'spring', stiffness: 500, damping: 15 }}
+                    <button 
+                      onClick={() => toggleTask(task.id, task.completed)}
+                      className="w-6 h-6 rounded-lg bg-emerald-500 text-white flex items-center justify-center relative shadow-lg shadow-emerald-500/20"
                     >
-                      <Check className="w-4 h-4" />
-                    </motion.div>
-                  </button>
+                      <motion.div
+                        initial={{ scale: 0, rotate: -45 }}
+                        animate={{ scale: 1, rotate: 0 }}
+                        transition={{ type: 'spring', stiffness: 500, damping: 15 }}
+                      >
+                        <Check className="w-4 h-4" />
+                      </motion.div>
+                      <motion.div
+                        initial={{ scale: 1, opacity: 0 }}
+                        animate={{ scale: 2, opacity: 0 }}
+                        transition={{ duration: 0.5 }}
+                        className="absolute inset-0 rounded-lg bg-emerald-500"
+                      />
+                    </button>
                   <div className="flex-1 min-w-0">
                     <h5 className="font-bold text-sm truncate text-muted-foreground line-through decoration-emerald-500/40">{task.title}</h5>
                   </div>
@@ -2924,13 +2931,13 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
         <div className="max-w-7xl mx-auto flex items-center justify-between glass-panel px-6 py-3 rounded-full border-white/40 shadow-xl shadow-black/5 bg-white/70 backdrop-blur-md">
           <div className="flex items-center gap-2 group cursor-pointer">
             <div className="w-10 h-10 bg-[#0F172A] rounded-xl flex items-center justify-center shadow-lg group-hover:rotate-12 transition-all">
-              <Play className="w-6 h-6 text-[#00AEEF] fill-current translate-x-0.5" />
+              <Play className="w-6 h-6 text-[#9C27B0] fill-current translate-x-0.5" />
             </div>
-            <span className="text-2xl font-black tracking-tighter text-[#0F172A]">Vidnia.co</span>
+            <span className="text-2xl font-black tracking-tighter text-[#0F172A]">MentorMind.co</span>
           </div>
           
           <div className="hidden md:flex items-center gap-1">
-            <a href="#home" className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#00AEEF] text-white text-sm font-bold transition-all shadow-lg shadow-[#00AEEF]/20">
+            <a href="#home" className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#9C27B0] text-white text-sm font-bold transition-all shadow-lg shadow-[#9C27B0]/20">
               <Home className="w-4 h-4" />
               Home
             </a>
@@ -2949,7 +2956,7 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
           </div>
 
           <div className="flex items-center gap-4">
-            <div className="hidden lg:flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-[#00AEEF]/20 text-[#00AEEF] shadow-sm group cursor-pointer hover:border-[#00AEEF]/40 transition-all">
+            <div className="hidden lg:flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-[#9C27B0]/20 text-[#9C27B0] shadow-sm group cursor-pointer hover:border-[#9C27B0]/40 transition-all">
               <Zap className="w-4 h-4" />
               <span className="text-xs font-bold whitespace-nowrap">AI Event @ ₹99</span>
               <div className="w-5 h-3.5 bg-red-500 rounded text-[8px] flex items-center justify-center text-white font-black">NEW</div>
@@ -2957,7 +2964,7 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
             
             <button 
               onClick={onLogin}
-              className="bg-[#00AEEF] hover:brightness-110 text-white px-8 py-2.5 rounded-xl font-bold text-sm transition-all shadow-lg shadow-[#00AEEF]/20 active:scale-95 flex items-center gap-2"
+              className="bg-[#9C27B0] hover:brightness-110 text-white px-8 py-2.5 rounded-xl font-bold text-sm transition-all shadow-lg shadow-[#9C27B0]/20 active:scale-95 flex items-center gap-2"
             >
               <Fingerprint className="w-4 h-4" />
               Sign In
@@ -2971,16 +2978,16 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
         <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-16 items-center">
           <div className="space-y-8">
             <div className="space-y-4">
-              <p className="text-[#00AEEF] font-black text-xs uppercase tracking-widest">India's Only Student-Built AI Tutor</p>
+              <p className="text-[#9C27B0] font-black text-xs uppercase tracking-widest">India's Only Student-Built AI Tutor</p>
               <h1 className="text-6xl md:text-7xl font-black tracking-tight leading-[1] text-[#0F172A]">
                 Don't just get answers. <br />
-                <span className="text-[#00AEEF]">Understand</span> the concept.
+                <span className="text-[#9C27B0]">Understand</span> the concept.
               </h1>
             </div>
             
             <div className="space-y-6">
               <p className="text-lg text-muted-foreground font-medium leading-relaxed max-w-xl">
-                Other AI tools give you copy-paste answers. Vidnia teaches you <b>how</b> to solve it — with visual diagrams, step-by-step breakdowns, and AI-generated video lessons.
+                Other AI tools give you copy-paste answers. MentorMind teaches you <b>how</b> to solve it — with visual diagrams, step-by-step breakdowns, and AI-generated video lessons.
               </p>
               <p className="text-sm text-muted-foreground/80 font-bold">
                 CBSE/ICSE/State board aligned · Works on web + WhatsApp · AI Event @ ₹99
@@ -2990,7 +2997,7 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
             <div className="flex flex-col sm:flex-row items-center gap-4">
               <button 
                 onClick={onLogin}
-                className="w-full sm:w-auto px-10 py-5 bg-[#00AEEF] text-white rounded-2xl font-black text-sm transition-all shadow-2xl shadow-[#00AEEF]/40 hover:scale-105 active:scale-95"
+                className="w-full sm:w-auto px-10 py-5 bg-[#9C27B0] text-white rounded-2xl font-black text-sm transition-all shadow-2xl shadow-[#9C27B0]/40 hover:scale-105 active:scale-95"
               >
                 Solve Homework Now — Free
               </button>
@@ -3004,24 +3011,33 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
 
             <div className="flex flex-wrap items-center gap-10 pt-6">
               <div className="flex items-center gap-3">
-                <Users className="w-5 h-5 text-[#00AEEF]" />
+                <Users className="w-5 h-5 text-[#9C27B0]" />
                 <span className="text-sm font-bold text-[#0F172A]"><b>130+</b> students</span>
               </div>
               <div className="flex items-center gap-3">
-                <HelpCircle className="w-5 h-5 text-[#00AEEF]" />
+                <HelpCircle className="w-5 h-5 text-[#9C27B0]" />
                 <span className="text-sm font-bold text-[#0F172A]"><b>400+</b> questions solved</span>
               </div>
-              <div className="flex text-[#00AEEF] gap-0.5">
+              <div className="flex text-[#9C27B0] gap-0.5">
                 {[1,2,3,4,5].map(i => <Star key={i} className="w-4 h-4 fill-current" />)}
               </div>
             </div>
           </div>
 
           <div className="relative">
-            <div className="absolute -inset-10 bg-[#00AEEF]/10 blur-[100px] rounded-full animate-pulse" />
+            <div className="absolute -inset-10 bg-[#9C27B0]/10 blur-[100px] rounded-full animate-pulse" />
             <motion.div 
               initial={{ opacity: 0, x: 50 }}
-              animate={{ opacity: 1, x: 0 }}
+              animate={{ 
+                opacity: 1, 
+                x: 0,
+                y: [0, -15, 0]
+              }}
+              transition={{
+                opacity: { duration: 0.8 },
+                x: { duration: 0.8 },
+                y: { duration: 4, repeat: Infinity, ease: "easeInOut" }
+              }}
               className="relative p-3 bg-white rounded-[3.5rem] shadow-[0_40px_100px_-20px_rgba(0,0,0,0.15)] border border-white/40"
             >
               <img 
@@ -3034,7 +3050,7 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
                   <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
                   <span className="text-[10px] font-black uppercase tracking-widest text-[#0F172A]">Neural Engine Online</span>
                 </div>
-                <div className="font-bold text-xs leading-relaxed text-[#00AEEF] italic font-mono">
+                <div className="font-bold text-xs leading-relaxed text-[#9C27B0] italic font-mono">
                   "Synthesizing cognitive map for photosynthesis mechanisms..."
                 </div>
               </div>
@@ -3047,9 +3063,9 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
       <section id="features" className="py-20 px-6 bg-slate-50/50 relative">
         <div className="max-w-4xl mx-auto space-y-12">
           <div className="text-center space-y-4">
-            <div className="text-[10px] font-black uppercase tracking-[0.4em] text-primary">Why MentorMind?</div>
+            <div className="text-[10px] font-black uppercase tracking-[0.4em] text-primary">Why MentorMind.co?</div>
             <h2 className="text-4xl font-black tracking-tight text-[#1A1A1A]">Not just another homework bot</h2>
-            <p className="text-muted-foreground font-medium">Most AI tools just spit out answers. MentorMind is designed to make you <b>actually learn</b>.</p>
+            <p className="text-muted-foreground font-medium">Most AI tools just spit out answers. MentorMind.co is designed to make you <b>actually learn</b>.</p>
           </div>
 
           <div className="glass-panel overflow-hidden rounded-[2.5rem] border-white/60 shadow-2xl">
@@ -3057,7 +3073,7 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
               <thead>
                 <tr className="border-b border-muted">
                   <th className="p-6 text-xs font-black uppercase tracking-widest text-muted-foreground w-1/2">Feature</th>
-                  <th className="p-6 text-xs font-black uppercase tracking-widest text-primary text-center">MentorMind</th>
+                  <th className="p-6 text-xs font-black uppercase tracking-widest text-primary text-center">MentorMind.co</th>
                   <th className="p-6 text-xs font-black uppercase tracking-widest text-muted-foreground text-center">Standard AI</th>
                 </tr>
               </thead>
@@ -3178,7 +3194,7 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
 
       <footer className="py-10 px-6 border-t border-muted">
         <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
-          <p className="text-xs text-muted-foreground font-medium">© 2026 MentorMind Interface. Cognitive Democratization Protocol.</p>
+          <p className="text-xs text-muted-foreground font-medium">© 2026 MentorMind.co Interface. Cognitive Democratization Protocol.</p>
           <div className="flex items-center gap-8">
              <div className="flex items-center gap-6 text-muted-foreground">
                 <Twitter className="w-4 h-4 cursor-pointer hover:text-primary" />
