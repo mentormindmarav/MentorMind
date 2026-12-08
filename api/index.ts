@@ -1,13 +1,15 @@
 import express from "express";
 import multer from "multer";
 import dotenv from "dotenv";
+import { geminiRouter } from "../server/gemini.ts";
 
 dotenv.config();
 
 const app = express();
 const upload = multer({ storage: multer.memoryStorage() });
 
-app.use(express.json());
+app.use(express.json({ limit: "15mb" }));
+app.use("/api/gemini", geminiRouter);
 
 // ElevenLabs Proxy: Create Voice
 app.post("/api/voices/add", upload.array("files"), async (req, res) => {

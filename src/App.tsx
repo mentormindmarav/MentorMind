@@ -51,10 +51,13 @@ import {
   BookOpen,
   Home,
   User2,
-  Star
+  Star,
+  Camera,
+  RefreshCw
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { auth, db, googleProvider } from './lib/firebase';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from './lib/firebase';
+import { StudentDashboard } from './components/StudentDashboard';
 import { 
   signInWithPopup, 
   signOut, 
@@ -79,60 +82,7 @@ import {
   limit
 } from 'firebase/firestore';
 import ReactMarkdown from 'react-markdown';
-import { GoogleGenAI, Modality, ThinkingLevel } from "@google/genai";
 import { cn } from './lib/utils';
-
-// Types
-enum OperationType {
-  CREATE = 'create',
-  UPDATE = 'update',
-  DELETE = 'delete',
-  LIST = 'list',
-  GET = 'get',
-  WRITE = 'write',
-}
-
-interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId: string | undefined;
-    email: string | null | undefined;
-    emailVerified: boolean | undefined;
-    isAnonymous: boolean | undefined;
-    tenantId: string | null | undefined;
-    providerInfo: {
-      providerId: string;
-      displayName: string | null;
-      email: string | null;
-      photoUrl: string | null;
-    }[];
-  }
-}
-
-function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo: auth.currentUser?.providerData.map(provider => ({
-        providerId: provider.providerId,
-        displayName: provider.displayName,
-        email: provider.email,
-        photoUrl: provider.photoURL
-      })) || []
-    },
-    operationType,
-    path
-  }
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
-}
 
 interface Message {
   id: string;
@@ -171,6 +121,9 @@ interface UserProfile {
   joinedAt: any;
   role: 'user' | 'admin';
   customVoices?: CustomVoice[];
+  targetGrade?: string;
+  targetTopicsGoal?: number;
+  targetMessagesGoal?: number;
 }
 
 // Components
@@ -300,8 +253,6 @@ const TUTORIALS: Tutorial[] = [
   }
 ];
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
 interface Mentor {
   id: string;
   name: string;
@@ -356,7 +307,7 @@ export default function App() {
   const [isRecognizing, setIsRecognizing] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<any>(null);
-  const [activeTab, setActiveTab] = useState<'chat' | 'lab' | 'playground' | 'knowledge' | 'profile' | 'mentorship' | 'founders'>('chat');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'chat' | 'lab' | 'playground' | 'knowledge' | 'profile' | 'mentorship' | 'founders'>('dashboard');
   const [selectedMentor, setSelectedMentor] = useState<Mentor | null>(null);
   const [activeTutorial, setActiveTutorial] = useState<{ tutorialId: string, stepIndex: number } | null>(null);
   const [customVoices, setCustomVoices] = useState<CustomVoice[]>([]);
@@ -380,7 +331,15 @@ export default function App() {
   });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [capturedPhoto, setCapturedPhoto] = useState<string | null>(null);
+  const [cameraFacingMode, setCameraFacingMode] = useState<'environment' | 'user'>('environment');
+  const [chatError, setChatError] = useState<string | null>(null);
 
   function adjustHeight() {
     const textarea = textareaRef.current;
@@ -481,8 +440,9 @@ export default function App() {
   const compressImage = (base64Str: string): Promise<string> => {
     return new Promise((resolve) => {
       const img = new Image();
-      img.src = base64Str;
-      img.crossOrigin = "anonymous";
+      if (!base64Str.startsWith('data:')) {
+        img.crossOrigin = "anonymous";
+      }
       img.onload = () => {
         const canvas = document.createElement('canvas');
         const MAX_DIM = 768;
@@ -491,27 +451,32 @@ export default function App() {
 
         if (width > height) {
           if (width > MAX_DIM) {
-            height *= MAX_DIM / width;
+            height = Math.round(height * (MAX_DIM / width));
             width = MAX_DIM;
           }
         } else {
           if (height > MAX_DIM) {
-            width *= MAX_DIM / height;
+            width = Math.round(width * (MAX_DIM / height));
             height = MAX_DIM;
           }
         }
 
-        canvas.width = width;
-        canvas.height = height;
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.fillStyle = 'white';
-          ctx.fillRect(0, 0, width, height);
-          ctx.drawImage(img, 0, 0, width, height);
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         }
-        resolve(canvas.toDataURL('image/jpeg', 0.7));
+        let compressed = canvas.toDataURL('image/jpeg', 0.72);
+        if (compressed.length > 600000) {
+          compressed = canvas.toDataURL('image/jpeg', 0.5);
+        }
+        resolve(compressed);
       };
       img.onerror = () => resolve(base64Str);
+      img.src = base64Str;
     });
   };
 
@@ -523,10 +488,15 @@ export default function App() {
       await signInWithPopup(auth, googleProvider);
     } catch (error: any) {
       console.error("Google login error:", error);
-      if (error.code === 'auth/unauthorized-domain') {
-        setLoginError("This domain is not authorized in Firebase. Please add your Vercel URL to authorized domains in Firebase Console.");
+      if (error?.code === 'auth/unauthorized-domain') {
+        const currentHost = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setLoginError(
+          `Sign-in is blocked because "${currentHost}" is not in Firebase Auth's Authorized Domains. Add it under Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+      } else if (error?.code === 'auth/popup-closed-by-user') {
+        setLoginError("Sign-in popup was closed before completing. Please try again.");
       } else {
-        setLoginError(error.message || "An unexpected error occurred during login.");
+        setLoginError(error?.message || "An unexpected error occurred during login.");
       }
     }
   };
@@ -607,38 +577,19 @@ export default function App() {
         }
       }
 
-      // Default Gemini TTS
-      const voiceMapping: { [key: string]: string } = {
-        'Robot': 'Fenrir',
-        'Girl': 'Kore',
-        'Woman': 'Zephyr',
-        'Man': 'Puck',
-        'Deep Man': 'Charon',
-        'Kore': 'Kore',
-        'Zephyr': 'Zephyr',
-        'Puck': 'Puck',
-        'Charon': 'Charon'
-      };
-      
-      const voiceName = voiceMapping[selectedVoice] || 'Kore';
-      const ttsPrompt = voiceName === 'Fenrir' 
-        ? `Say this in a monotone, futuristic robotic voice: ${text}` 
-        : `Say this naturally and with clarity: ${text}`;
-
-      const response = await ai.models.generateContent({
-        model: "gemini-3.1-flash-tts-preview",
-        contents: [{ parts: [{ text: ttsPrompt }] }],
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: voiceName as any },
-            },
-          },
-        },
+      // Default Gemini TTS via server endpoint
+      const ttsResponse = await fetch('/api/gemini/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, selectedVoice })
       });
 
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      const ttsData = await ttsResponse.json().catch(() => ({}));
+      if (!ttsResponse.ok) {
+        throw new Error(ttsData?.error || 'TTS synthesis failed');
+      }
+
+      const base64Audio = ttsData?.audioBase64;
       if (base64Audio) {
         const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 24000 });
         if (audioCtx.state === 'suspended') await audioCtx.resume();
@@ -673,6 +624,7 @@ export default function App() {
     } catch (error) {
       console.error("TTS Error:", error);
       setIsSpeaking(null);
+      return false;
     }
   };
 
@@ -691,25 +643,23 @@ export default function App() {
         timestamp: serverTimestamp(),
       });
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash-image',
-        contents: {
-          parts: [{ text: `A vibrant, futuristic digital masterpiece with cinematic lighting. Subject: ${prompt}. Professional quality, high resolution.` }],
-        },
-        config: {
-          imageConfig: {
-            aspectRatio: "1:1"
-          }
-        }
+      const imgResponse = await fetch('/api/gemini/image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt })
       });
 
-      let imageUrl = '';
-      for (const part of response.candidates?.[0]?.content?.parts || []) {
-        if (part.inlineData) {
-          imageUrl = `data:image/png;base64,${part.inlineData.data}`;
-          break;
-        }
+      const imgData = await imgResponse.json().catch(() => ({}));
+      if (!imgResponse.ok) {
+        await addDoc(collection(db, 'users', user!.uid, 'messages'), {
+          text: imgData?.error || "I couldn't generate the image right now. Let's try describing it in words instead!",
+          sender: 'ai',
+          timestamp: serverTimestamp(),
+        });
+        return null;
       }
+
+      const imageUrl = imgData?.imageUrl || '';
 
       if (imageUrl) {
         // Compress image to stay under Firestore 1MB limit
@@ -738,25 +688,154 @@ export default function App() {
     }
   };
 
+  const stopCameraStream = () => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  };
+
+  const startCameraStream = async (facing: 'environment' | 'user' = cameraFacingMode) => {
+    stopCameraStream();
+    setCameraError(null);
+    setCapturedPhoto(null);
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setIsCameraOpen(false);
+      cameraInputRef.current?.click();
+      return;
+    }
+
+    try {
+      let stream: MediaStream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: facing } },
+          audio: false,
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      }
+      cameraStreamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+    } catch (err: any) {
+      console.error("Camera error:", err);
+      setCameraError(
+        "Unable to access camera in this view. Allow camera permission or use native photo capture below."
+      );
+    }
+  };
+
+  const openCameraModal = () => {
+    setIsCameraOpen(true);
+    setCapturedPhoto(null);
+    setCameraError(null);
+  };
+
+  const closeCameraModal = () => {
+    stopCameraStream();
+    setIsCameraOpen(false);
+    setCapturedPhoto(null);
+    setCameraError(null);
+  };
+
+  useEffect(() => {
+    if (isCameraOpen && !capturedPhoto) {
+      startCameraStream(cameraFacingMode);
+    }
+    return () => {
+      stopCameraStream();
+    };
+  }, [isCameraOpen, cameraFacingMode, capturedPhoto]);
+
+  const snapCameraPhoto = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+
+    const MAX_DIM = 768;
+    let width = video.videoWidth;
+    let height = video.videoHeight;
+    if (width > height) {
+      if (width > MAX_DIM) {
+        height = Math.round(height * (MAX_DIM / width));
+        width = MAX_DIM;
+      }
+    } else {
+      if (height > MAX_DIM) {
+        width = Math.round(width * (MAX_DIM / height));
+        height = MAX_DIM;
+      }
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, width);
+    canvas.height = Math.max(1, height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+    let dataUrl = canvas.toDataURL('image/jpeg', 0.75);
+    if (dataUrl.length > 600000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.55);
+    }
+    setCapturedPhoto(dataUrl);
+    stopCameraStream();
+  };
+
+  const attachCapturedPhoto = () => {
+    if (!capturedPhoto) return;
+    setChatError(null);
+    setAttachments((prev) => [
+      ...prev,
+      {
+        name: `Photo_${new Date().toISOString().slice(11, 19).replace(/:/g, '-')}.jpg`,
+        type: 'image/jpeg',
+        url: capturedPhoto,
+      },
+    ]);
+    closeCameraModal();
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (files && files.length > 0) {
+      setChatError(null);
       const processed = await Promise.all(
-        Array.from(files).map(async (file: File): Promise<Attachment> => {
-          return new Promise<Attachment>((resolve) => {
+        Array.from(files).map(async (file: File): Promise<Attachment | null> => {
+          return new Promise<Attachment | null>((resolve) => {
             const reader = new FileReader();
+            const isImageFile =
+              file.type.startsWith('image/') ||
+              /\.(jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(file.name);
             reader.onload = async (re) => {
               let url = re.target?.result as string;
-              if (file.type.startsWith('image/')) {
+              if (!url) {
+                resolve(null);
+                return;
+              }
+              if (isImageFile) {
                 url = await compressImage(url);
               }
-              resolve({ name: file.name, type: file.type, url });
+              const mimeMatch = url.match(/^data:([^;]+);base64,/);
+              const resolvedType = mimeMatch?.[1] || file.type || (isImageFile ? 'image/jpeg' : 'application/octet-stream');
+              resolve({ name: file.name || 'photo.jpg', type: resolvedType, url });
             };
+            reader.onerror = () => resolve(null);
             reader.readAsDataURL(file);
           });
         })
       );
-      setAttachments([...attachments, ...processed]);
+      const valid = processed.filter((item): item is Attachment => item !== null);
+      if (valid.length > 0) {
+        setAttachments((prev) => [...prev, ...valid]);
+      }
+      e.target.value = '';
     }
   };
 
@@ -770,6 +849,7 @@ export default function App() {
 
     const text = inputText;
     const currentAttachments = [...attachments];
+    setChatError(null);
     setInputText('');
     setAttachments([]);
     setIsLoading(true);
@@ -786,7 +866,7 @@ export default function App() {
       // Build full chat history for context
       const history: any[] = messages.slice(-10).map(m => ({
         role: m.sender === 'user' ? 'user' : 'model',
-        parts: [{ text: m.text }]
+        parts: [{ text: m.text || (m.attachments?.length ? '[Shared an image]' : '') }]
       }));
 
       // Prepare parts for multimodal support
@@ -794,12 +874,14 @@ export default function App() {
       if (text) currentMessageParts.push({ text: `Message: ${text}` });
       
       for (const att of currentAttachments) {
-        if (att.type.startsWith('image/')) {
-          const base64Data = att.url.split(',')[1];
+        const dataUrlMatch = att.url.match(/^data:([^;]+);base64,(.+)$/);
+        const mimeType = dataUrlMatch?.[1] || att.type;
+        const base64Data = dataUrlMatch?.[2] || att.url.split(',')[1];
+        if (mimeType.startsWith('image/') && base64Data) {
           currentMessageParts.push({
             inlineData: {
               data: base64Data,
-              mimeType: att.type
+              mimeType
             }
           });
         } else {
@@ -812,25 +894,28 @@ export default function App() {
       // Add current message to history
       history.push({ role: 'user', parts: currentMessageParts });
 
-      // Get AI response
+      // Get AI response via server endpoint
       let aiText = "";
       try {
         const systemInstruction = selectedMentor 
           ? selectedMentor.instruction 
           : "You are MentorMind, a brilliant AI mentor founded by Marav.R. Your core mission is cognitive enhancement and academic excellence. Be concise, futuristic, and encouraging. You have full vision capabilities—analyze details in images with scientific precision if provided. Always communicate in structured, readable Markdown. Emphasize growth mindset and neural plasticity.";
 
-        const response = await ai.models.generateContent({
-          model: "gemini-3-flash-preview",
-          contents: history,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH }
-          }
+        const chatResponse = await fetch('/api/gemini/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: history, systemInstruction })
         });
-        aiText = response.text || (response.candidates?.[0]?.finishReason === 'SAFETY' ? "I've hit a safety boundary. Let's try another topic!" : "Neural protocols processing... (Ready)");
-      } catch (aiError) {
+        const chatData = await chatResponse.json().catch(() => ({}));
+        if (!chatResponse.ok) {
+          throw new Error(chatData?.error || "Failed to get AI response.");
+        }
+        aiText = chatData?.text || "Neural protocols processing... (Ready)";
+      } catch (aiError: any) {
         console.error("AI Generation Error:", aiError);
-        aiText = "Apologies, my neural link is experiencing interference. Please retry your transmission.";
+        aiText = aiError?.message
+          ? `Apologies, my neural link encountered an issue: ${aiError.message}`
+          : "Apologies, my neural link is experiencing interference. Please retry your transmission.";
       }
 
       // Save AI message
@@ -845,6 +930,7 @@ export default function App() {
         handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}/messages`);
       } else {
         console.error("Transmission Error:", error);
+        setChatError("Could not send that photo or message. Try fewer or smaller images.");
       }
     } finally {
       setIsLoading(false);
@@ -853,7 +939,13 @@ export default function App() {
 
   if (!user) {
     return (
-      <LandingView onLogin={handleLogin} theme={theme} toggleTheme={toggleTheme} />
+      <LandingView
+        onLogin={handleLogin}
+        theme={theme}
+        toggleTheme={toggleTheme}
+        loginError={loginError}
+        onDismissLoginError={() => setLoginError(null)}
+      />
     );
   }
 
@@ -917,6 +1009,12 @@ export default function App() {
             </div>
 
             <nav className="space-y-1">
+              <NavButton 
+                active={activeTab === 'dashboard'} 
+                onClick={() => { setActiveTab('dashboard'); setIsSidebarOpen(false); }}
+                icon={<LayoutDashboard className="w-5 h-5" />}
+                label="Student Dashboard"
+              />
               <NavButton 
                 active={activeTab === 'chat'} 
                 onClick={() => { setActiveTab('chat'); setIsSidebarOpen(false); }}
@@ -1336,6 +1434,15 @@ export default function App() {
                       </div>
                     )}
                     
+                    {chatError && (
+                      <div className="mb-3 px-3 py-2 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs flex items-center justify-between gap-2">
+                        <span>{chatError}</span>
+                        <button type="button" onClick={() => setChatError(null)} className="p-0.5 hover:bg-red-500/20 rounded">
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
                     <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2 md:gap-4">
                       <div className="flex-1 relative flex items-end min-w-0">
                         <textarea 
@@ -1350,7 +1457,7 @@ export default function App() {
                           }}
                           placeholder="Type your query..."
                           rows={1}
-                          className="w-full bg-muted/30 border-none focus:ring-0 rounded-xl md:rounded-2xl px-4 py-3 outline-none transition-all pr-10 md:pr-44 text-sm font-medium resize-none overflow-y-auto scrollbar-none"
+                          className="w-full bg-muted/30 border-none focus:ring-0 rounded-xl md:rounded-2xl px-4 py-3 outline-none transition-all pr-10 md:pr-52 text-sm font-medium resize-none overflow-y-auto scrollbar-none"
                           style={{ minHeight: '44px' }}
                         />
                         {/* Mobile Submit Button (Inside textarea for compact view) */}
@@ -1375,7 +1482,16 @@ export default function App() {
                           </button>
                           <button 
                             type="button"
+                            onClick={openCameraModal}
+                            title="Take Photo"
+                            className="p-2 hover:bg-muted rounded-xl transition-colors"
+                          >
+                            <Camera className="w-4 h-4 text-muted-foreground" />
+                          </button>
+                          <button 
+                            type="button"
                             onClick={() => fileInputRef.current?.click()}
+                            title="Upload Image"
                             className="p-2 hover:bg-muted rounded-xl transition-colors"
                           >
                             <ImageIcon className="w-4 h-4 text-muted-foreground" />
@@ -1416,7 +1532,16 @@ export default function App() {
                           </button>
                           <button 
                             type="button"
+                            onClick={openCameraModal}
+                            title="Take Photo"
+                            className="p-2.5 bg-muted rounded-lg text-muted-foreground"
+                          >
+                            <Camera className="w-4 h-4" />
+                          </button>
+                          <button 
+                            type="button"
                             onClick={() => fileInputRef.current?.click()}
+                            title="Upload Image"
                             className="p-2.5 bg-muted rounded-lg text-muted-foreground"
                           >
                             <ImageIcon className="w-4 h-4" />
@@ -1454,18 +1579,142 @@ export default function App() {
                   <input 
                     type="file" 
                     multiple 
+                    accept="image/*,.pdf,.txt,.md"
                     ref={fileInputRef} 
                     onChange={handleFileUpload}
                     className="hidden" 
                   />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    ref={cameraInputRef}
+                    onChange={handleFileUpload}
+                    className="hidden"
+                  />
                 </form>
               </div>
+
+              {/* Camera Capture Modal */}
+              <AnimatePresence>
+                {isCameraOpen && (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    className="fixed inset-0 z-[120] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+                  >
+                    <motion.div
+                      initial={{ scale: 0.95, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      exit={{ scale: 0.95, opacity: 0 }}
+                      className="w-full max-w-lg glass-panel rounded-3xl border border-white/10 p-5 space-y-4 shadow-2xl"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Camera className="w-5 h-5 text-primary" />
+                          <h3 className="font-bold text-base">Take Picture</h3>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={closeCameraModal}
+                          className="p-2 rounded-xl hover:bg-muted transition-colors"
+                          aria-label="Close camera"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="relative rounded-2xl overflow-hidden bg-black aspect-video flex items-center justify-center border border-white/10">
+                        {cameraError ? (
+                          <div className="p-6 text-center space-y-4">
+                            <p className="text-sm text-muted-foreground">{cameraError}</p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                closeCameraModal();
+                                cameraInputRef.current?.click();
+                              }}
+                              className="px-4 py-2.5 bg-primary text-primary-foreground rounded-xl text-xs font-semibold hover:opacity-90 transition-opacity"
+                            >
+                              Use Device Camera / Choose Photo
+                            </button>
+                          </div>
+                        ) : capturedPhoto ? (
+                          <img src={capturedPhoto} alt="Captured preview" className="w-full h-full object-contain" />
+                        ) : (
+                          <video
+                            ref={videoRef}
+                            autoPlay
+                            playsInline
+                            muted
+                            className="w-full h-full object-cover"
+                          />
+                        )}
+                      </div>
+
+                      {!cameraError && (
+                        <div className="flex items-center justify-between gap-3">
+                          {capturedPhoto ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setCapturedPhoto(null)}
+                                className="flex-1 py-3 rounded-xl border border-border bg-card hover:bg-muted text-sm font-semibold transition-colors"
+                              >
+                                Retake
+                              </button>
+                              <button
+                                type="button"
+                                onClick={attachCapturedPhoto}
+                                className="flex-1 py-3 rounded-xl bg-primary text-primary-foreground hover:opacity-90 text-sm font-semibold transition-opacity"
+                              >
+                                Attach Photo
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCameraFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'))
+                                }
+                                className="px-4 py-3 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold flex items-center gap-2 transition-colors"
+                              >
+                                <RefreshCw className="w-4 h-4" />
+                                Flip
+                              </button>
+                              <button
+                                type="button"
+                                onClick={snapCameraPhoto}
+                                className="flex-1 py-3 rounded-xl bg-primary text-primary-foreground hover:opacity-90 text-sm font-semibold flex items-center justify-center gap-2 transition-opacity"
+                              >
+                                <Camera className="w-4 h-4" />
+                                Capture Photo
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </motion.div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </motion.div>
           )}
 
+          {activeTab === 'dashboard' && (
+            <StudentDashboard
+              user={user}
+              profile={profile}
+              onOpenSidebar={() => setIsSidebarOpen(true)}
+              onNavigate={(tab) => setActiveTab(tab)}
+              onProfileUpdate={(updated) => setProfile(updated)}
+            />
+          )}
           {activeTab === 'lab' && <NeuralLabView generateAIImage={generateAIImage} speakText={(t, id) => speakText(t, id) as any} isGeneratingImage={isGeneratingImage} selectedVoice={selectedVoice} setSelectedVoice={setSelectedVoice} customVoices={customVoices} profile={profile} setProfile={setProfile} />}
           {activeTab === 'playground' && <PlaygroundView user={user} />}
-          {activeTab === 'knowledge' && <KnowledgeView />}
+          {activeTab === 'knowledge' && <KnowledgeView user={user} />}
           {activeTab === 'profile' && <ProfileView profile={profile} messages={messages} user={user} />}
           {activeTab === 'mentorship' && <MentorshipView onSelectMentor={(mentor) => { setSelectedMentor(mentor); setActiveTab('chat'); }} selectedMentor={selectedMentor} />}
           {activeTab === 'founders' && <AboutFoundersView />}
@@ -2804,21 +3053,22 @@ function VideoGen() {
     if (!prompt) return;
     setIsGenerating(true);
     try {
-      const result = await ai.models.generateContent({
-        model: "gemini-3-flash-preview",
-        contents: `Create a cinematic 4-frame video storyboard description for: "${prompt}". 
-          Format strictly as a JSON array ONLY, no markdown: [{"frame": "Scene 1: Close Up", "desc": "A drop of golden liquid hits a neural network matrix..."}, ...]`
+      const response = await fetch('/api/gemini/storyboard', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt })
       });
-      const dataText = result.text || "";
-      // Try to parse JSON from AI response
-      const jsonStr = dataText.match(/\[.*\]/s)?.[0];
-      if (jsonStr) {
-        setStoryboard(JSON.parse(jsonStr));
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        setStoryboard([{ frame: "Synthesis Error", desc: data?.error || "Unable to generate storyboard right now. Please try again." }]);
+      } else if (Array.isArray(data?.storyboard)) {
+        setStoryboard(data.storyboard);
       } else {
         setStoryboard([{ frame: "Synthesis Error", desc: "The neural network returned non-standard data. Please try another seed." }]);
       }
     } catch (error) {
       console.error(error);
+      setStoryboard([{ frame: "Synthesis Error", desc: "Network error while generating storyboard. Please try again." }]);
     } finally {
       setIsGenerating(false);
     }
@@ -2876,225 +3126,337 @@ function VideoGen() {
   );
 }
 
-function KnowledgeView() {
+function KnowledgeView({ user }: { user: FirebaseUser }) {
+  const [items, setItems] = useState<{ id: string; title: string; subject?: string; content: string; type: string; mastered?: boolean; timestamp: any }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [title, setTitle] = useState('');
+  const [subject, setSubject] = useState('Science');
+  const [content, setContent] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+
+  useEffect(() => {
+    if (!user?.uid) return;
+    const q = query(
+      collection(db, 'users', user.uid, 'knowledge'),
+      orderBy('timestamp', 'desc'),
+      limit(50)
+    );
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setItems(snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })));
+        setLoading(false);
+      },
+      (err) => {
+        setLoading(false);
+        handleFirestoreError(err, OperationType.LIST, `users/${user.uid}/knowledge`);
+      }
+    );
+    return () => unsub();
+  }, [user?.uid]);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !content.trim() || isSaving) return;
+    setIsSaving(true);
+    try {
+      await addDoc(collection(db, 'users', user.uid, 'knowledge'), {
+        title: title.trim(),
+        subject,
+        content: content.trim(),
+        type: 'topic',
+        mastered: true,
+        timestamp: serverTimestamp(),
+      });
+      setTitle('');
+      setContent('');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${user.uid}/knowledge`);
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   return (
-    <motion.div 
+    <motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       className="p-4 md:p-8 space-y-8 overflow-y-auto h-full"
     >
       <div className="space-y-2">
         <h2 className="text-3xl md:text-4xl font-heading font-bold text-gradient">Knowledge Vault</h2>
-        <p className="text-sm text-muted-foreground">Your personal library of synthesized concepts</p>
+        <p className="text-sm text-muted-foreground">Your personal Firestore library of mastered concepts and study notes</p>
       </div>
 
-      <div className="grid grid-cols-1 gap-4">
-        {[
-          { title: "Quantum Computing Basics", desc: "Summary of your last session on qubits and superposition.", type: "Physics", time: "2h ago" },
-          { title: "Neural Networks 101", desc: "Deep dive into backpropagation and activation functions.", type: "AI", time: "5h ago" },
-          { title: "Cognitive Biases", desc: "Understanding the shortcuts your brain takes.", type: "Psychology", time: "1d ago" }
-        ].map((item, i) => (
-          <motion.div 
-            key={i}
-            initial={{ opacity: 0, x: -20 }}
-            animate={{ opacity: 1, x: 0 }}
-            transition={{ delay: i * 0.1 }}
-            className="glass-panel p-6 rounded-[2rem] flex items-center gap-6 hover:border-primary/30 transition-all cursor-pointer group"
+      <form onSubmit={handleCreate} className="glass-panel p-6 rounded-2xl space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <input
+            type="text"
+            required
+            placeholder="Topic or concept title..."
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            className="md:col-span-2 px-4 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground outline-none focus:ring-2 focus:ring-primary"
+          />
+          <input
+            type="text"
+            placeholder="Subject (e.g., Physics)"
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            className="px-4 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground outline-none focus:ring-2 focus:ring-primary"
+          />
+        </div>
+        <div className="flex flex-col sm:flex-row gap-3">
+          <input
+            type="text"
+            required
+            placeholder="Summarize the key insight you mastered..."
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            className="flex-1 px-4 py-2.5 rounded-xl border border-border bg-background text-sm text-foreground outline-none focus:ring-2 focus:ring-primary"
+          />
+          <button
+            type="submit"
+            disabled={isSaving}
+            className="px-6 py-2.5 bg-primary text-primary-foreground rounded-xl font-semibold text-sm hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 disabled:opacity-50"
           >
-            <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform">
-              <FileText className="w-8 h-8 text-primary" />
-            </div>
-            <div className="flex-1">
-              <h3 className="font-bold text-xl group-hover:text-primary transition-colors">{item.title}</h3>
-              <p className="text-sm text-muted-foreground">{item.desc}</p>
-            </div>
-            <div className="text-xs text-muted-foreground flex flex-col items-end gap-2">
-              <span className="flex items-center gap-1 bg-muted px-2 py-1 rounded-lg">
-                <Clock className="w-3 h-3" /> {item.time}
-              </span>
-              <span className="px-3 py-1 bg-primary/10 text-primary rounded-full font-bold border border-primary/20">
-                {item.type}
-              </span>
-            </div>
-          </motion.div>
-        ))}
-      </div>
+            {isSaving ? 'Saving...' : 'Save Note'}
+          </button>
+        </div>
+      </form>
+
+      {loading ? (
+        <div className="space-y-4">
+          {[0, 1].map((i) => (
+            <div key={i} className="h-24 rounded-2xl bg-muted animate-pulse" />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <div className="glass-panel p-10 rounded-2xl text-center space-y-2">
+          <FileText className="w-8 h-8 text-muted-foreground mx-auto opacity-60" />
+          <p className="text-sm font-medium text-foreground">Your Knowledge Vault is empty</p>
+          <p className="text-xs text-muted-foreground">Add your first study insight above to track mastered topics.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4">
+          {items.map((item, i) => (
+            <motion.div
+              key={item.id}
+              initial={{ opacity: 0, x: -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ delay: i * 0.05 }}
+              className="glass-panel p-6 rounded-2xl flex items-center justify-between gap-6 hover:border-primary/30 transition-all"
+            >
+              <div className="flex items-start gap-4 min-w-0">
+                <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+                  <FileText className="w-6 h-6 text-primary" />
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <h3 className="font-bold text-lg text-foreground truncate">{item.title}</h3>
+                  <p className="text-sm text-muted-foreground">{item.content}</p>
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <span>{item.subject || 'General'}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{item.mastered !== false ? 'Mastered' : 'In Review'}</span>
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={() => deleteDoc(doc(db, 'users', user.uid, 'knowledge', item.id))}
+                className="p-2 text-muted-foreground hover:text-destructive rounded-lg hover:bg-muted transition-colors shrink-0"
+                title="Remove note"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </motion.div>
+          ))}
+        </div>
+      )}
     </motion.div>
   );
 }
 
-function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, theme: string, toggleTheme: () => void }) {
+function LandingView({
+  onLogin,
+  theme,
+  toggleTheme,
+  loginError,
+  onDismissLoginError,
+}: {
+  onLogin: () => void;
+  theme: string;
+  toggleTheme: () => void;
+  loginError?: string | null;
+  onDismissLoginError?: () => void;
+}) {
+  const [heroImgFailed, setHeroImgFailed] = useState(false);
+
   return (
-    <div className="min-h-screen bg-white text-[#1A1A1A] font-sans selection:bg-primary/20">
-      {/* Navigation */}
-      <nav className="fixed top-0 left-0 w-full z-[100] px-6 py-6">
-        <div className="max-w-7xl mx-auto flex items-center justify-between glass-panel px-6 py-3 rounded-full border-white/40 shadow-xl shadow-black/5 bg-white/70 backdrop-blur-md">
-          <div className="flex items-center gap-2 group cursor-pointer">
-            <div className="w-10 h-10 bg-[#0F172A] rounded-xl flex items-center justify-center shadow-lg group-hover:rotate-12 transition-all">
-              <Play className="w-6 h-6 text-[#9C27B0] fill-current translate-x-0.5" />
-            </div>
-            <span className="text-2xl font-black tracking-tighter text-[#0F172A]">MentorMind.co</span>
-          </div>
-          
-          <div className="hidden md:flex items-center gap-1">
-            <a href="#home" className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#9C27B0] text-white text-sm font-bold transition-all shadow-lg shadow-[#9C27B0]/20">
-              <Home className="w-4 h-4" />
+    <div className="min-h-screen bg-background text-foreground font-sans selection:bg-primary/20">
+      {/* Top Bar Contract: Brand wordmark — Nav links — Primary action */}
+      <header className="fixed top-0 left-0 w-full z-[100] border-b border-border bg-background/85 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between gap-8">
+          <a href="#home" className="text-xl font-heading font-bold tracking-tight text-foreground whitespace-nowrap shrink-0">
+            MentorMind
+          </a>
+
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-muted-foreground">
+            <a href="#home" className="hover:text-foreground hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">
               Home
             </a>
-            <a href="#features" className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-muted-foreground hover:bg-muted text-sm font-bold transition-all">
-              <Sparkles className="w-4 h-4" />
+            <a href="#features" className="hover:text-foreground hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">
               Features
             </a>
-            <a href="#about" className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-muted-foreground hover:bg-muted text-sm font-bold transition-all">
-              <User2 className="w-4 h-4" />
+            <a href="#steps" className="hover:text-foreground hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">
+              How It Works
+            </a>
+            <a href="#about" className="hover:text-foreground hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0">
               About
             </a>
-            <a href="#contact" className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-muted-foreground hover:bg-muted text-sm font-bold transition-all">
-              <Mail className="w-4 h-4" />
-              Contact
-            </a>
-          </div>
+          </nav>
 
-          <div className="flex items-center gap-4">
-            <div className="hidden lg:flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-[#9C27B0]/20 text-[#9C27B0] shadow-sm group cursor-pointer hover:border-[#9C27B0]/40 transition-all">
-              <Zap className="w-4 h-4" />
-              <span className="text-xs font-bold whitespace-nowrap">AI Event @ ₹99</span>
-              <div className="w-5 h-3.5 bg-red-500 rounded text-[8px] flex items-center justify-center text-white font-black">NEW</div>
-            </div>
-            
-            <button 
-              onClick={onLogin}
-              className="bg-[#9C27B0] hover:brightness-110 text-white px-8 py-2.5 rounded-xl font-bold text-sm transition-all shadow-lg shadow-[#9C27B0]/20 active:scale-95 flex items-center gap-2"
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              onClick={toggleTheme}
+              className="p-2 rounded-lg border border-border hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+              title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
             >
-              <Fingerprint className="w-4 h-4" />
+              {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+            </button>
+            <button
+              onClick={onLogin}
+              className="px-5 py-2.5 bg-primary text-primary-foreground rounded-lg font-semibold text-sm hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
+            >
               Sign In
             </button>
           </div>
         </div>
-      </nav>
+      </header>
 
       {/* Hero Section */}
-      <section id="home" className="pt-48 pb-24 px-6 relative overflow-hidden">
-        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-16 items-center">
+      <section id="home" className="pt-36 pb-20 px-6">
+        <div className="max-w-7xl mx-auto grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
           <div className="space-y-8">
             <div className="space-y-4">
-              <p className="text-[#9C27B0] font-black text-xs uppercase tracking-widest">India's Only Student-Built AI Tutor</p>
-              <h1 className="text-6xl md:text-7xl font-black tracking-tight leading-[1] text-[#0F172A]">
-                Don't just get answers. <br />
-                <span className="text-[#9C27B0]">Understand</span> the concept.
+              <p className="text-primary font-semibold text-sm tracking-tight">Student-Built Cognitive Learning Platform</p>
+              <h1 className="text-4xl sm:text-5xl lg:text-6xl font-heading font-bold tracking-tight leading-[1.1] text-foreground text-balance">
+                Don&apos;t just get answers. <span className="text-primary">Understand</span> the concept.
               </h1>
             </div>
-            
-            <div className="space-y-6">
-              <p className="text-lg text-muted-foreground font-medium leading-relaxed max-w-xl">
-                Other AI tools give you copy-paste answers. MentorMind teaches you <b>how</b> to solve it — with visual diagrams, step-by-step breakdowns, and AI-generated video lessons.
+
+            <div className="space-y-4">
+              <p className="text-lg text-muted-foreground leading-relaxed max-w-xl">
+                MentorMind guides you through how to solve complex problems with visual diagrams, step-by-step explanations, and a real-time A+ mastery dashboard.
               </p>
-              <p className="text-sm text-muted-foreground/80 font-bold">
-                CBSE/ICSE/State board aligned · Works on web + WhatsApp · AI Event @ ₹99
+              <p className="text-sm text-muted-foreground font-medium">
+                CBSE, ICSE &amp; State Board aligned · Works on web
               </p>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-center gap-4">
-              <button 
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
+              <button
                 onClick={onLogin}
-                className="w-full sm:w-auto px-10 py-5 bg-[#9C27B0] text-white rounded-2xl font-black text-sm transition-all shadow-2xl shadow-[#9C27B0]/40 hover:scale-105 active:scale-95"
+                className="px-8 py-4 bg-primary text-primary-foreground rounded-xl font-semibold text-sm hover:opacity-90 transition-opacity whitespace-nowrap shrink-0"
               >
-                Solve Homework Now — Free
+                Start Learning
               </button>
-              <button 
-                onClick={onLogin}
-                className="w-full sm:w-auto px-10 py-5 bg-white border border-muted text-muted-foreground hover:bg-muted rounded-2xl font-black text-sm transition-all"
+              <a
+                href="#features"
+                className="px-8 py-4 border border-border bg-card text-foreground hover:bg-muted rounded-xl font-semibold text-sm text-center transition-colors whitespace-nowrap shrink-0"
               >
-                See Best AI Tutor in India
-              </button>
+                Explore Features
+              </a>
             </div>
 
-            <div className="flex flex-wrap items-center gap-10 pt-6">
-              <div className="flex items-center gap-3">
-                <Users className="w-5 h-5 text-[#9C27B0]" />
-                <span className="text-sm font-bold text-[#0F172A]"><b>130+</b> students</span>
+            {loginError && (
+              <div
+                role="alert"
+                className="p-4 rounded-xl border border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300 text-sm flex items-start gap-3"
+              >
+                <Info className="w-4 h-4 mt-0.5 shrink-0" />
+                <span className="flex-1 leading-relaxed">{loginError}</span>
+                {onDismissLoginError && (
+                  <button
+                    type="button"
+                    onClick={onDismissLoginError}
+                    aria-label="Dismiss sign-in error"
+                    className="p-1 rounded-md hover:bg-red-500/15 transition-colors shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
-              <div className="flex items-center gap-3">
-                <HelpCircle className="w-5 h-5 text-[#9C27B0]" />
-                <span className="text-sm font-bold text-[#0F172A]"><b>400+</b> questions solved</span>
-              </div>
-              <div className="flex text-[#9C27B0] gap-0.5">
-                {[1,2,3,4,5].map(i => <Star key={i} className="w-4 h-4 fill-current" />)}
-              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-8 pt-2 text-sm text-muted-foreground">
+              <span className="font-mono tabular-nums"><strong className="text-foreground">130+</strong> students</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums"><strong className="text-foreground">400+</strong> questions guided</span>
+              <span aria-hidden="true">·</span>
+              <span>A+ Goal Tracking</span>
             </div>
           </div>
 
           <div className="relative">
-            <div className="absolute -inset-10 bg-[#9C27B0]/10 blur-[100px] rounded-full animate-pulse" />
-            <motion.div 
-              initial={{ opacity: 0, x: 50 }}
-              animate={{ 
-                opacity: 1, 
-                x: 0,
-                y: [0, -15, 0]
-              }}
-              transition={{
-                opacity: { duration: 0.8 },
-                x: { duration: 0.8 },
-                y: { duration: 4, repeat: Infinity, ease: "easeInOut" }
-              }}
-              className="relative p-3 bg-white rounded-[3.5rem] shadow-[0_40px_100px_-20px_rgba(0,0,0,0.15)] border border-white/40"
-            >
-              <img 
-                src="https://images.unsplash.com/photo-1522202176988-66273c2fd55f?auto=format&fit=crop&q=80&w=1200" 
-                alt="AI Tutor Interface" 
-                className="w-full h-auto rounded-[2.8rem] shadow-inner"
-              />
-              <div className="absolute -bottom-8 -left-8 glass-card p-6 rounded-3xl border-white/60 shadow-2xl max-w-[240px] space-y-3">
-                <div className="flex items-center gap-2">
-                  <div className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className="text-[10px] font-black uppercase tracking-widest text-[#0F172A]">Neural Engine Online</span>
+            <div className="rounded-3xl overflow-hidden border border-border bg-card shadow-xl">
+              {heroImgFailed ? (
+                <div className="aspect-video w-full bg-gradient-to-br from-primary/15 via-background to-accent/20 flex flex-col items-center justify-center p-10 text-center space-y-3">
+                  <Brain className="w-12 h-12 text-primary" />
+                  <p className="font-heading font-semibold text-lg text-foreground">Interactive Guided Learning</p>
+                  <p className="text-sm text-muted-foreground max-w-xs">Step-by-step breakdowns, visual diagrams, and Firestore progress tracking.</p>
                 </div>
-                <div className="font-bold text-xs leading-relaxed text-[#9C27B0] italic font-mono">
-                  "Synthesizing cognitive map for photosynthesis mechanisms..."
-                </div>
-              </div>
-            </motion.div>
+              ) : (
+                <img
+                  src="/src/assets/images/hero_student_learning_1796737049950.jpg"
+                  alt="Student studying math and physics diagrams with MentorMind"
+                  referrerPolicy="no-referrer"
+                  onError={() => setHeroImgFailed(true)}
+                  className="w-full aspect-video object-cover"
+                />
+              )}
+            </div>
           </div>
         </div>
       </section>
 
       {/* Comparison Section */}
-      <section id="features" className="py-20 px-6 bg-slate-50/50 relative">
-        <div className="max-w-4xl mx-auto space-y-12">
-          <div className="text-center space-y-4">
-            <div className="text-[10px] font-black uppercase tracking-[0.4em] text-primary">Why MentorMind.co?</div>
-            <h2 className="text-4xl font-black tracking-tight text-[#1A1A1A]">Not just another homework bot</h2>
-            <p className="text-muted-foreground font-medium">Most AI tools just spit out answers. MentorMind.co is designed to make you <b>actually learn</b>.</p>
+      <section id="features" className="py-20 px-6 border-t border-border bg-muted/40">
+        <div className="max-w-4xl mx-auto space-y-10">
+          <div className="text-center space-y-3">
+            <p className="text-sm font-semibold text-primary">Why MentorMind</p>
+            <h2 className="text-3xl md:text-4xl font-heading font-bold tracking-tight text-foreground">Built to make you actually learn</h2>
+            <p className="text-muted-foreground max-w-xl mx-auto">
+              Instead of copying answers, build lasting intuition across subjects and track every mastered topic toward your A+ goal.
+            </p>
           </div>
 
-          <div className="glass-panel overflow-hidden rounded-[2.5rem] border-white/60 shadow-2xl">
+          <div className="overflow-hidden rounded-2xl border border-border bg-card">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-muted">
-                  <th className="p-6 text-xs font-black uppercase tracking-widest text-muted-foreground w-1/2">Feature</th>
-                  <th className="p-6 text-xs font-black uppercase tracking-widest text-primary text-center">MentorMind.co</th>
-                  <th className="p-6 text-xs font-black uppercase tracking-widest text-muted-foreground text-center">Standard AI</th>
+                <tr className="border-b border-border bg-muted/50">
+                  <th className="p-5 text-xs font-semibold text-muted-foreground w-1/2">Capability</th>
+                  <th className="p-5 text-xs font-semibold text-primary text-center">MentorMind</th>
+                  <th className="p-5 text-xs font-semibold text-muted-foreground text-center">Standard Chatbots</th>
                 </tr>
               </thead>
-              <tbody className="text-sm font-medium">
+              <tbody className="text-sm">
                 {[
-                  "Teaches understanding, not just answers",
-                  "Neural mindmaps & cognitive diagrams",
-                  "Personalized academic strategy",
-                  "AI-powered neural voice cloning",
-                  "Interactive Subject Specialists",
-                  "Built by students, for students"
+                  "Teaches step-by-step understanding, not just copy-paste answers",
+                  "Student dashboard tracking A+ goals and topics mastered",
+                  "Visual diagrams & Neural Lab image synthesis",
+                  "Voice Weaver audio explanations and multimodal image vision",
+                  "Academic Engine tasks synced in real time",
+                  "Built by a student, for students"
                 ].map((feature, i) => (
-                  <tr key={i} className={cn("border-b border-muted last:border-0", i % 2 === 0 ? "bg-white/50" : "")}>
-                    <td className="p-6 text-[#1A1A1A]">{feature}</td>
-                    <td className="p-6 text-center">
-                      <div className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary">
+                  <tr key={i} className="border-b border-border last:border-0">
+                    <td className="p-5 text-foreground font-medium">{feature}</td>
+                    <td className="p-5 text-center">
+                      <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-primary/10 text-primary">
                         <Check className="w-4 h-4" />
-                      </div>
+                      </span>
                     </td>
-                    <td className="p-6 text-center text-muted-foreground/30">
-                      <Plus className="w-4 h-4 rotate-45 inline" />
+                    <td className="p-5 text-center text-muted-foreground/40">
+                      <X className="w-4 h-4 inline" />
                     </td>
                   </tr>
                 ))}
@@ -3105,43 +3467,44 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
       </section>
 
       {/* Three Steps */}
-      <section className="py-20 px-6">
-        <div className="max-w-7xl mx-auto space-y-16">
-          <div className="text-center space-y-4">
-            <h2 className="text-4xl font-black tracking-tight text-[#1A1A1A]">Three steps to better learning</h2>
+      <section id="steps" className="py-20 px-6 border-t border-border">
+        <div className="max-w-7xl mx-auto space-y-12">
+          <div className="text-center space-y-3">
+            <h2 className="text-3xl md:text-4xl font-heading font-bold tracking-tight text-foreground">Three steps to A+ mastery</h2>
+            <p className="text-muted-foreground">A structured workflow from first question to verified understanding.</p>
           </div>
-          
-          <div className="grid md:grid-cols-3 gap-12">
+
+          <div className="grid md:grid-cols-3 gap-8">
             {[
               {
-                title: "Upload your problem",
-                desc: "Type a question, paste text, or upload an image of your homework.",
-                img: "https://images.unsplash.com/photo-1456513080510-7bf3a84b82f8?auto=format&fit=crop&q=80&w=400",
-                icon: <Upload className="w-6 h-6" />
+                step: "01. Bring Your Question",
+                desc: "Type a question, speak with voice input, or upload a photo of your textbook or notes.",
+                icon: <Upload className="w-7 h-7 text-primary" />,
+                preview: "Upload notes, formulas, or diagrams"
               },
               {
-                title: "Get step-by-step help",
-                desc: "Our AI breaks down the problem and explains concepts at your level.",
-                img: "https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&q=80&w=400",
-                icon: <Brain className="w-6 h-6" />
+                step: "02. Learn Step by Step",
+                desc: "MentorMind breaks down the reasoning at your pace and visualizes key concepts.",
+                icon: <Brain className="w-7 h-7 text-primary" />,
+                preview: "Guided reasoning & visual aids"
               },
               {
-                title: "Practice and master",
-                desc: "Use flashcards and quizzes to reinforce what you've learned.",
-                img: "https://images.unsplash.com/photo-1434030216411-0b793f4b4173?auto=format&fit=crop&q=80&w=400",
-                icon: <CheckCircle2 className="w-6 h-6" />
+                step: "03. Track A+ Progress",
+                desc: "Log mastered topics, finish Academic Engine goals, and monitor your A+ progress dashboard.",
+                icon: <CheckCircle2 className="w-7 h-7 text-primary" />,
+                preview: "Topics mastered & study streak"
               }
-            ].map((step, i) => (
-              <div key={i} className="group space-y-6 text-center">
-                <div className="relative aspect-video rounded-[2rem] overflow-hidden shadow-xl border border-muted group-hover:border-primary/30 transition-all">
-                  <img src={step.img} alt={step.title} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-700" />
-                  <div className="absolute top-4 right-4 w-12 h-12 bg-white/90 backdrop-blur-md rounded-2xl flex items-center justify-center text-primary shadow-lg">
-                    {step.icon}
+            ].map((item, i) => (
+              <div key={i} className="rounded-2xl border border-border bg-card p-6 space-y-5">
+                <div className="aspect-[16/10] rounded-xl bg-muted/60 border border-border flex flex-col items-center justify-center gap-3 p-4 text-center">
+                  <div className="w-14 h-14 rounded-2xl bg-background border border-border flex items-center justify-center">
+                    {item.icon}
                   </div>
+                  <span className="text-xs font-medium text-muted-foreground">{item.preview}</span>
                 </div>
                 <div className="space-y-2">
-                  <h3 className="text-xl font-black text-[#1A1A1A]">{step.title}</h3>
-                  <p className="text-sm text-muted-foreground leading-relaxed">{step.desc}</p>
+                  <h3 className="text-lg font-heading font-bold text-foreground">{item.step}</h3>
+                  <p className="text-sm text-muted-foreground leading-relaxed">{item.desc}</p>
                 </div>
               </div>
             ))}
@@ -3149,58 +3512,49 @@ function LandingView({ onLogin, theme, toggleTheme }: { onLogin: () => void, the
         </div>
       </section>
 
-      {/* Grid Features */}
-      <section id="about" className="py-20 px-6 bg-[#1A1A1A] text-white rounded-[3rem] mx-6 mb-20 shadow-2xl relative overflow-hidden">
-        <div className="absolute top-0 left-0 w-full h-full bg-primary/10 -z-10" />
-        <div className="max-w-7xl mx-auto space-y-16">
-          <div className="text-center space-y-4">
-            <div className="text-[10px] font-black uppercase tracking-[0.4em] text-primary">Why Choose Us</div>
-            <h2 className="text-5xl font-black tracking-tight">Everything you need to succeed 🎯</h2>
+      {/* About / Core Capabilities */}
+      <section id="about" className="py-20 px-6 border-t border-border bg-muted/40">
+        <div className="max-w-7xl mx-auto space-y-12">
+          <div className="text-center space-y-3">
+            <p className="text-sm font-semibold text-primary">Core Workspace</p>
+            <h2 className="text-3xl md:text-4xl font-heading font-bold tracking-tight text-foreground">Everything you need to succeed</h2>
           </div>
 
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-8">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
             {[
-              { title: "Interactive Chat", desc: "Ask questions in a natural conversation with subject experts.", icon: <MessageSquare /> },
-              { title: "All Subjects", desc: "Get help with math, science, english, history, and more.", icon: <BookOpen className="w-6 h-6" /> },
-              { title: "Step-by-step Solutions", desc: "Receive detailed explanations, not just final answers.", icon: <Zap /> },
-              { title: "Instant Help", desc: "Available 24/7 whenever you need homework support.", icon: <Clock /> }
+              { title: "Student Dashboard", desc: "Track progress toward your A+ goal, messages sent, and topics mastered.", icon: <LayoutDashboard className="w-6 h-6" /> },
+              { title: "Interactive Mentor Chat", desc: "Ask questions across math, science, English, history, and coding.", icon: <MessageSquare className="w-6 h-6" /> },
+              { title: "Step-by-Step Clarity", desc: "Receive clear reasoning and visual diagrams instead of bare answers.", icon: <Zap className="w-6 h-6" /> },
+              { title: "Always Available", desc: "Study whenever inspiration strikes with saved Firestore history.", icon: <Clock className="w-6 h-6" /> }
             ].map((feature, i) => (
-              <div key={i} className="p-8 rounded-[2rem] bg-white/5 border border-white/10 hover:bg-white/10 transition-all group">
-                <div className="w-14 h-14 bg-white/10 rounded-2xl flex items-center justify-center text-primary group-hover:bg-primary group-hover:text-white transition-all mb-6">
-                  {React.cloneElement(feature.icon as React.ReactElement, { className: "w-6 h-6" } as any)}
+              <div key={i} className="p-6 rounded-2xl border border-border bg-card space-y-4">
+                <div className="w-12 h-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                  {feature.icon}
                 </div>
-                <h3 className="text-xl font-bold mb-2">{feature.title}</h3>
-                <p className="text-sm text-white/50 leading-relaxed font-medium">{feature.desc}</p>
+                <h3 className="text-lg font-bold text-foreground">{feature.title}</h3>
+                <p className="text-sm text-muted-foreground leading-relaxed">{feature.desc}</p>
               </div>
             ))}
           </div>
 
-          <div className="pt-10 flex flex-col items-center gap-8">
-             <div className="flex items-center gap-2 group cursor-pointer">
-              <div className="w-12 h-12 bg-primary rounded-2xl flex items-center justify-center shadow-lg shadow-primary/30 group-hover:rotate-12 transition-all">
-                <Play className="w-7 h-7 text-white fill-current translate-x-0.5" />
-              </div>
-              <span className="text-3xl font-black tracking-tighter text-white">MentorMind.co</span>
-            </div>
-            <button 
+          <div className="pt-6 text-center">
+            <button
               onClick={onLogin}
-              className="px-12 py-5 bg-white text-[#1A1A1A] rounded-[2rem] font-black text-xs uppercase tracking-[0.2em] shadow-2xl hover:scale-105 transition-all"
+              className="px-10 py-4 bg-primary text-primary-foreground rounded-xl font-semibold text-sm hover:opacity-90 transition-opacity"
             >
-              Launch Your Learning Journey
+              Sign In to Launch Your Dashboard
             </button>
           </div>
         </div>
       </section>
 
-      <footer className="py-10 px-6 border-t border-muted">
-        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-6">
-          <p className="text-xs text-muted-foreground font-medium">© 2026 MentorMind.co Interface. Cognitive Democratization Protocol.</p>
-          <div className="flex items-center gap-8">
-             <div className="flex items-center gap-6 text-muted-foreground">
-                <Twitter className="w-4 h-4 cursor-pointer hover:text-primary" />
-                <Github className="w-4 h-4 cursor-pointer hover:text-primary" />
-                <Linkedin className="w-4 h-4 cursor-pointer hover:text-primary" />
-             </div>
+      <footer className="py-8 px-6 border-t border-border">
+        <div className="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-4">
+          <p className="text-xs text-muted-foreground">© 2026 MentorMind · Founded by Marav.R</p>
+          <div className="flex items-center gap-6 text-xs text-muted-foreground">
+            <a href="#features" className="hover:text-foreground transition-colors">Features</a>
+            <a href="#steps" className="hover:text-foreground transition-colors">How It Works</a>
+            <a href="#about" className="hover:text-foreground transition-colors">About</a>
           </div>
         </div>
       </footer>
@@ -3262,8 +3616,12 @@ function ProfileView({ profile, messages, user }: { profile: UserProfile | null,
         
         <div className="flex flex-col md:flex-row items-center gap-6 md:gap-8 relative z-10">
           <div className="relative">
-            <div className="w-24 h-24 md:w-32 md:h-32 rounded-2xl md:rounded-3xl overflow-hidden border-4 border-primary/20">
-              <img src={profile?.photoURL || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user?.uid}`} alt="Profile" className="w-full h-full object-cover" />
+            <div className="w-24 h-24 md:w-32 md:h-32 rounded-2xl md:rounded-3xl overflow-hidden border-4 border-primary/20 bg-primary/10 flex items-center justify-center">
+              {profile?.photoURL ? (
+                <img src={profile.photoURL} alt="Profile" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+              ) : (
+                <User className="w-12 h-12 text-primary" />
+              )}
             </div>
             <div className="absolute -bottom-2 -right-2 bg-primary text-white p-1.5 md:p-2 rounded-lg md:rounded-xl shadow-lg">
               <Zap className="w-4 h-4 md:w-5 md:h-5" />

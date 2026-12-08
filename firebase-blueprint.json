@@ -13,7 +13,9 @@
         "growthPoints": { "type": "number", "description": "Total points earned for mind development" },
         "sessionCount": { "type": "number", "description": "Total number of chat messages sent" },
         "targetGrade": { "type": "string", "description": "Target academic grade (e.g., A+)" },
-        "role": { "type": "string", "enum": ["admin", "student"], "description": "User role for access control" },
+        "targetTopicsGoal": { "type": "number", "description": "Target number of topics to master for the A+ goal" },
+        "targetMessagesGoal": { "type": "number", "description": "Target number of study messages to send for the A+ goal" },
+        "role": { "type": "string", "enum": ["admin", "user"], "description": "User role for access control" },
         "customVoices": {
           "type": "array",
           "items": {
@@ -56,12 +58,14 @@
     },
     "KnowledgeItem": {
       "title": "KnowledgeItem",
-      "description": "A saved insight or code snippet from a chat",
+      "description": "A saved topic, insight, or code snippet",
       "type": "object",
       "properties": {
-        "title": { "type": "string", "description": "Brief title of the insight" },
-        "content": { "type": "string", "description": "The saved information or code" },
-        "type": { "type": "string", "enum": ["insight", "code"], "description": "Type of knowledge" },
+        "title": { "type": "string", "description": "Brief title of the topic or insight" },
+        "subject": { "type": "string", "description": "Academic subject area" },
+        "content": { "type": "string", "description": "The saved summary or notes" },
+        "type": { "type": "string", "enum": ["insight", "code", "topic"], "description": "Type of knowledge" },
+        "mastered": { "type": "boolean", "description": "Whether the student has mastered this topic" },
         "timestamp": { "type": "string", "format": "date-time", "description": "When it was saved" }
       },
       "required": ["title", "content", "type", "timestamp"]
@@ -70,9 +74,9 @@
   "firestore": {
     "/users/{userId}": {
       "schema": "User",
-      "description": "User profile data"
+      "description": "User profile and A+ goal configuration data"
     },
-    "/users/{userId}/chats/{chatId}": {
+    "/users/{userId}/messages/{messageId}": {
       "schema": "ChatMessage",
       "description": "Chat history for a specific user"
     },
@@ -82,7 +86,7 @@
     },
     "/users/{userId}/knowledge/{knowledgeId}": {
       "schema": "KnowledgeItem",
-      "description": "Saved insights and code snippets"
+      "description": "Saved topics mastered and knowledge notes"
     }
   }
 }

@@ -1,8 +1,8 @@
 import express from "express";
-import { createServer as createViteServer } from "vite";
 import path from "path";
 import multer from "multer";
 import dotenv from "dotenv";
+import { geminiRouter } from "./server/gemini.ts";
 
 dotenv.config();
 
@@ -11,8 +11,11 @@ const upload = multer({ storage: multer.memoryStorage() });
 const app = express();
 
 async function startServer() {
-  const PORT = 3000;
-  app.use(express.json());
+  const PORT = Number(process.env.PORT) || 3000;
+  app.use(express.json({ limit: "15mb" }));
+
+  // Server-side Gemini API proxy routes
+  app.use("/api/gemini", geminiRouter);
 
   // ElevenLabs Proxy: Create Voice
   app.post("/api/voices/add", upload.array("files"), async (req, res) => {
@@ -92,6 +95,7 @@ async function startServer() {
 
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
